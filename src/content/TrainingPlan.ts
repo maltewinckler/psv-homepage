@@ -15,6 +15,7 @@ export const weeklySchedule: DaySchedule[] = [
     facilityId: "burggymnasium",
     sessions: [
       { time: "17:30 - 18:45", discipline: "Kickboxing-Workout für Frauen" },
+      { time: "19:15 - 20:30", discipline: "Pratze & Sparring" },
     ],
   },
   {

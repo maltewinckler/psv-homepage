@@ -66,13 +66,10 @@ export default function Hero() {
               KOMM ZUM PROBETRAINING
             </Link>
             <Link
-              href="https://psv-essen.de/aufnahme"
-              target="_blank"
-              rel="noopener noreferrer"
+              href="/aktuelles"
               className="bg-transparent text-brand-primary border-2 border-brand-primary/30 px-4 py-1 md:px-8 md:py-3 text-xs md:text-base font-black transition-all hover:bg-brand-primary hover:text-black text-center flex items-center justify-center gap-2"
             >
-              AUFNAHMEANTRAG
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+              AKTUELLES
             </Link>
           </div>
         </motion.div>
