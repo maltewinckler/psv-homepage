@@ -15,13 +15,33 @@
         state: present
       become: true
 
-    - name: Allow unprivileged ports
-      sysctl:
-        name: net.ipv4.ip_unprivileged_port_start
-        value: '80'
-        state: present
-        reload: yes
+    - name: Persist unprivileged port start for rootless Podman
+      # Do NOT write /etc/sysctl.conf: on this host systemd-sysctl only applies
+      # /etc/sysctl.d/*.conf (the Debian compat symlink
+      # /etc/sysctl.d/99-sysctl.conf is missing), so a value in /etc/sysctl.conf
+      # silently vanishes on reboot. Without this drop-in the kernel falls back to
+      # 1024 and rootless Caddy cannot bind port 80:
+      # "rootlessport cannot expose privileged port 80 ... (currently 1024)".
+      copy:
+        dest: /etc/sysctl.d/99-podman-unprivileged-ports.conf
+        mode: '0644'
+        content: |
+          # Managed by Ansible - local changes will be overwritten.
+          # Allow rootless Podman to bind ports 80/443.
+          net.ipv4.ip_unprivileged_port_start=80
       become: true
+      register: unprivileged_ports_conf
+
+    - name: Apply unprivileged port sysctl now
+      command: /usr/sbin/sysctl -p /etc/sysctl.d/99-podman-unprivileged-ports.conf
+      become: true
+      changed_when: unprivileged_ports_conf is changed
+
+    - name: Verify that unprivileged ports are allowed
+      command: /usr/sbin/sysctl -n net.ipv4.ip_unprivileged_port_start
+      register: unprivileged_port_start
+      changed_when: false
+      failed_when: unprivileged_port_start.stdout | trim != '80'
 
     - name: Configure UFW firewall
       community.general.ufw:

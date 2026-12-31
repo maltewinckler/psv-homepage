@@ -22,6 +22,9 @@ Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 # One compose project per stack: keeps this stack in its own pod and prevents
 # podman-compose from reconciling (and tearing down) the homepage stack.
 ExecStart=/usr/bin/podman compose -p {{ caddy_compose_project }} -f {{ deploy_path | replace('~', '%h') }}/caddy-compose.yml up -d
+# `podman compose` exits 0 even when the container fails to start (e.g. when
+# binding port 80 is not allowed), so verify it explicitly.
+ExecStartPost=/bin/sh -c 'test "$(/usr/bin/podman inspect -f {% raw %}{{.State.Running}}{% endraw %} {{ caddy_container_name }})" = true'
 ExecStop=/usr/bin/podman compose -p {{ caddy_compose_project }} -f {{ deploy_path | replace('~', '%h') }}/caddy-compose.yml down
 TimeoutStartSec=300
 TimeoutStopSec=180

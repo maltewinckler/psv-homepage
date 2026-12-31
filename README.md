@@ -118,18 +118,41 @@ stack's container. The volume names in `caddy-compose.yml` are pinned explicitly
 (`deploy_caddy_data`, `deploy_caddy_config`) so Caddy keeps its ACME certificates when
 the project is renamed.
 
+Two boot-time traps are handled explicitly, both learned from real reboots:
+
+- **Port 80 for rootless Podman.** `net.ipv4.ip_unprivileged_port_start=80` must live in
+  `/etc/sysctl.d/` (`99-podman-unprivileged-ports.conf`). A value in `/etc/sysctl.conf` is
+  **not** applied on this host – `systemd-sysctl` only reads `/etc/sysctl.d/*.conf` and the
+  Debian compat symlink `/etc/sysctl.d/99-sysctl.conf` does not exist. Without it, Caddy
+  fails on boot with
+  `rootlessport cannot expose privileged port 80 … (currently 1024): bind: permission denied`
+  and the site is unreachable. Check the effective config with
+  `/usr/lib/systemd/systemd-sysctl --cat-config | grep unprivileged` and the runtime value
+  with `/usr/sbin/sysctl net.ipv4.ip_unprivileged_port_start` (must be `80`).
+- **`podman compose` returns 0 even if the container fails to start**, which would leave the
+  unit in a misleading `active (exited)` while the site is down. Both units therefore run an
+  `ExecStartPost` check (`podman inspect -f {{.State.Running}}`) and go to `failed` instead.
+
 Verify it on the server:
 
 ```bash
 # must print Linger=yes
 loginctl show-user malte | grep Linger
 
-# units must be active (exited) and enabled
+# must print 80 (else Caddy cannot bind port 80)
+/usr/sbin/sysctl net.ipv4.ip_unprivileged_port_start
+
+# units must be active (exited) and enabled - nothing may be listed here:
+systemctl --user list-units 'psvessen-*'
+systemctl --user --failed
 systemctl --user status psvessen-homepage.service psvessen-caddy.service
 systemctl --user is-enabled psvessen-homepage.service psvessen-caddy.service
 
+# containers + pods
+podman ps && podman pod ls
+
 # logs of the boot-time start
-journalctl --user -u psvessen-homepage -b
+journalctl --user -u psvessen-homepage -u psvessen-caddy -b
 ```
 
 > A real reboot is the only complete test. A quick sanity check that the units
