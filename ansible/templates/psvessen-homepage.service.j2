@@ -1,0 +1,30 @@
+# Managed by Ansible - local changes will be overwritten.
+#
+# Rootless Podman has no daemon, so containers are only brought back after a
+# reboot if something starts them. This user unit does exactly that:
+# it is enabled into default.target and, together with
+# `loginctl enable-linger {{ ansible_user }}`, starts the homepage stack at boot.
+[Unit]
+Description={{ domain_name }} homepage (rootless Podman)
+Documentation=man:podman-compose(1)
+# Note: there is no network-online.target/network.target in the user manager and
+# user units are already started after system-level network.target is reached
+# (user@%U.service is pulled in via systemd-user-sessions.service).
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ deploy_path | replace('~', '%h') }}
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Make boot self-healing if the shared Podman network is ever missing
+ExecStartPre=-/usr/bin/podman network create {{ network_name }}
+# One compose project per stack: keeps this stack in its own pod and prevents
+# podman-compose from reconciling (and tearing down) the Caddy stack.
+ExecStart=/usr/bin/podman compose -p {{ homepage_compose_project }} -f {{ deploy_path | replace('~', '%h') }}/homepage-compose.yml up -d
+ExecStop=/usr/bin/podman compose -p {{ homepage_compose_project }} -f {{ deploy_path | replace('~', '%h') }}/homepage-compose.yml down
+TimeoutStartSec=300
+TimeoutStopSec=180
+
+[Install]
+WantedBy=default.target

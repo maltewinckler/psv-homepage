@@ -83,9 +83,63 @@ Ansible will:
 1. Install required packages (`ufw`, `podman`, `podman-compose`)
 2. Configure the firewall (allow SSH, HTTP, HTTPS)
 3. Set up unprivileged port access for rootless Podman
-4. Create a shared Podman network
-5. Deploy Caddy and the homepage containers
-6. Verify the deployment
+4. Enable lingering for the deployment user so the systemd *user* instance starts at boot
+5. Create a shared Podman network
+6. Deploy Caddy and the homepage containers
+7. Install and enable the systemd user units that start both stacks on boot
+8. Verify the deployment
+
+### Automatic Restart on Boot
+
+Rootless Podman has **no daemon**, so containers are only started by something that
+starts them. `restart: unless-stopped` alone is *not* enough: it is only re-applied at
+boot by the systemd *user* unit `podman-restart.service`, and that unit only runs if the
+user's systemd instance is started at boot (i.e. when lingering is enabled). That is why
+the website stayed down after the VPS was rebooted by the provider.
+
+The playbook therefore configures:
+
+1. **`loginctl enable-linger <user>`** – starts the systemd user instance of the
+   deployment user at boot, without an interactive SSH login.
+2. **Two systemd user units** enabled into `default.target`:
+   - `~/.config/systemd/user/psvessen-homepage.service`
+   - `~/.config/systemd/user/psvessen-caddy.service` (ordered after the homepage,
+     so the reverse proxy is only started once the app is up)
+
+Both are `Type=oneshot` + `RemainAfterExit=yes` wrappers around the existing compose
+files: `podman compose -p … -f … up -d` on start, `podman compose -p … -f … down` on stop.
+
+Each stack uses its **own compose project** (`psvessen-homepage`, `psvessen-caddy`).
+This matters: `podman compose` (podman-compose) puts every project into a pod
+(`pod_<project>`) and derives the project name from the directory name. With both
+compose files living in the same directory, both stacks ended up in `pod_deploy`, and
+starting one stack made podman-compose reconcile – i.e. try to remove – the other
+stack's container. The volume names in `caddy-compose.yml` are pinned explicitly
+(`deploy_caddy_data`, `deploy_caddy_config`) so Caddy keeps its ACME certificates when
+the project is renamed.
+
+Verify it on the server:
+
+```bash
+# must print Linger=yes
+loginctl show-user malte | grep Linger
+
+# units must be active (exited) and enabled
+systemctl --user status psvessen-homepage.service psvessen-caddy.service
+systemctl --user is-enabled psvessen-homepage.service psvessen-caddy.service
+
+# logs of the boot-time start
+journalctl --user -u psvessen-homepage -b
+```
+
+> A real reboot is the only complete test. A quick sanity check that the units
+> do their job end-to-end without rebooting:
+>
+> ```bash
+> systemctl --user stop psvessen-caddy.service psvessen-homepage.service
+> systemctl --user start psvessen-homepage.service psvessen-caddy.service
+> podman ps
+> ```
 
 ### Manual Server Commands
 
@@ -99,10 +153,18 @@ podman logs caddy
 # View homepage logs
 podman logs homepage
 
-# Restart containers
+# Restart containers (preferred - keeps the boot behaviour of the systemd units)
+systemctl --user restart psvessen-homepage.service
+systemctl --user restart psvessen-caddy.service
+
+# Same thing directly via Podman Compose (note the project name -p)
 cd /home/malte/deploy
-podman compose -f caddy-compose.yml up -d
-podman compose -f homepage-compose.yml up -d
+podman compose -p psvessen-homepage -f homepage-compose.yml up -d
+podman compose -p psvessen-caddy -f caddy-compose.yml up -d
+
+# Stack state / boot logs of the systemd user units
+systemctl --user status psvessen-homepage.service psvessen-caddy.service
+journalctl --user -u psvessen-homepage -u psvessen-caddy -b
 ```
 
 ## Architecture

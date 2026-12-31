@@ -40,6 +40,21 @@
         policy: deny
       become: true
 
+    # ---------- Boot persistence (rootless Podman = no daemon) ----------
+    - name: Check if lingering is enabled for the deployment user
+      command: "loginctl show-user {{ ansible_user }}"
+      register: linger_status
+      changed_when: false
+      failed_when: false
+      become: true
+
+    - name: Enable lingering so the user systemd instance starts at boot
+      # Without lingering, the systemd --user instance of the deploy user is not
+      # started on boot and the containers would never come back up.
+      command: "loginctl enable-linger {{ ansible_user }}"
+      when: "'Linger=yes' not in linger_status.stdout"
+      become: true
+
     - name: Check if Podman network exists
       shell: "podman network inspect {{ network_name }}"
       register: network_check
@@ -82,20 +97,74 @@
       args:
         chdir: "{{ deploy_path }}"
 
-    - name: Start Homepage container
-      shell: "podman compose -f homepage-compose.yml up -d"
-      args:
-        chdir: "{{ deploy_path }}"
-
     - name: Pull latest Caddy image
       shell: "podman pull docker.io/library/caddy:2-alpine"
       args:
         chdir: "{{ deploy_path }}"
 
-    - name: Start Caddy container
-      shell: "podman compose -f caddy-compose.yml up -d"
-      args:
-        chdir: "{{ deploy_path }}"
+    # ---------- systemd user units: start the stacks on boot ----------
+    - name: Check for containers from the old shared compose project
+      # Both stacks used to live in the compose project "deploy" (directory name),
+      # which put them into one pod. Starting one stack made podman-compose try to
+      # remove the other stack's container. The units now use one project per
+      # stack, so the legacy containers have to be removed once.
+      shell: "podman ps -a --filter label=com.docker.compose.project={{ legacy_compose_project }} --format '{% raw %}{{.Names}}{% endraw %}'"
+      register: legacy_compose_containers
+      changed_when: false
+      failed_when: false
+
+    - name: Remove containers of the old shared compose project
+      command: "podman rm -f {{ item }}"
+      loop:
+        - "{{ homepage_container_name }}"
+        - "{{ caddy_container_name }}"
+      when: legacy_compose_containers.stdout | length > 0
+
+    - name: Remove leftover pod of the old shared compose project
+      command: "podman pod rm -f pod_{{ legacy_compose_project }}"
+      when: legacy_compose_containers.stdout | length > 0
+      failed_when: false
+      changed_when: false
+
+    - name: Create systemd user unit directory
+      file:
+        path: "{{ systemd_user_unit_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Deploy homepage systemd user unit
+      template:
+        src: templates/psvessen-homepage.service.j2
+        dest: "{{ systemd_user_unit_dir }}/{{ homepage_service_name }}.service"
+        mode: '0644'
+
+    - name: Deploy caddy systemd user unit
+      template:
+        src: templates/psvessen-caddy.service.j2
+        dest: "{{ systemd_user_unit_dir }}/{{ caddy_service_name }}.service"
+        mode: '0644'
+
+    - name: Enable and (re)start homepage stack
+      # `restarted` boots the unit through `podman compose` so a freshly pulled
+      # image is actually used. It also (re)creates the "start on boot" symlink.
+      systemd:
+        name: "{{ homepage_service_name }}.service"
+        scope: user
+        enabled: true
+        state: restarted
+        daemon_reload: true
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
+
+    - name: Enable and (re)start Caddy stack
+      systemd:
+        name: "{{ caddy_service_name }}.service"
+        scope: user
+        enabled: true
+        state: restarted
+        daemon_reload: true
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
 
     - name: Verify containers are running
       shell: "podman ps --filter 'name={{ item }}' --format '{% raw %}{{.Names}}{% endraw %}'"
@@ -103,4 +172,8 @@
         - "{{ homepage_container_name }}"
         - "{{ caddy_container_name }}"
       register: container_status
-      failed_when: container_status.stdout == ""
+      until: container_status.stdout | trim == item
+      retries: 10
+      delay: 3
+      changed_when: false
+      failed_when: container_status.stdout | trim == ""

@@ -4,3 +4,23 @@ deploy_path: "~/deploy"
 network_name: "psvessen-net"
 homepage_container_name: "homepage"
 caddy_container_name: "caddy"
+
+# systemd user units that keep both stacks running across reboots
+homepage_service_name: "psvessen-homepage"
+caddy_service_name: "psvessen-caddy"
+systemd_user_unit_dir: "~/.config/systemd/user"
+
+# One compose project per stack. podman-compose derives the project name (and
+# therefore the pod name) from the directory name, which made both stacks share
+# the pod "pod_deploy" and made starting one stack try to tear down the other.
+homepage_compose_project: "psvessen-homepage"
+caddy_compose_project: "psvessen-caddy"
+
+# Project both stacks used before the split (directory name "deploy"). Only used
+# to detect and clean up the legacy containers once.
+legacy_compose_project: "deploy"
+
+# Explicit volume names: Caddy keeps its ACME certificates/keys here, so these
+# must NOT change when the compose project is renamed.
+caddy_data_volume: "deploy_caddy_data"
+caddy_config_volume: "deploy_caddy_config"

@@ -1,0 +1,30 @@
+# Managed by Ansible - local changes will be overwritten.
+#
+# Rootless Podman has no daemon, so containers are only brought back after a
+# reboot if something starts them. This user unit does exactly that:
+# it is enabled into default.target and, together with
+# `loginctl enable-linger {{ ansible_user }}`, starts the Caddy stack at boot.
+# It starts after the homepage stack so the first requests do not hit a 502.
+[Unit]
+Description=Caddy reverse proxy for {{ domain_name }} (rootless Podman)
+Documentation=man:podman-compose(1)
+# There is no network-online.target in the user manager; only the ordering
+# relative to the homepage stack matters here.
+Wants={{ homepage_service_name }}.service
+After={{ homepage_service_name }}.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ deploy_path | replace('~', '%h') }}
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# One compose project per stack: keeps this stack in its own pod and prevents
+# podman-compose from reconciling (and tearing down) the homepage stack.
+ExecStart=/usr/bin/podman compose -p {{ caddy_compose_project }} -f {{ deploy_path | replace('~', '%h') }}/caddy-compose.yml up -d
+ExecStop=/usr/bin/podman compose -p {{ caddy_compose_project }} -f {{ deploy_path | replace('~', '%h') }}/caddy-compose.yml down
+TimeoutStartSec=300
+TimeoutStopSec=180
+
+[Install]
+WantedBy=default.target

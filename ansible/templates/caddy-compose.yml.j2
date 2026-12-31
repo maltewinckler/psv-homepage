@@ -19,4 +19,7 @@ networks:
 
 volumes:
   caddy_data:
+    # Pinned name: keeps the existing ACME certificates/keys (never rename this)
+    name: {{ caddy_data_volume }}
   caddy_config:
+    name: {{ caddy_config_volume }}
